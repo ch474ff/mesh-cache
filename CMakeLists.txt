@@ -16,6 +16,7 @@ find_package(OpenSSL REQUIRED)
 add_executable(mesh-cache
     src/main.cpp
     src/hash.cpp
+    src/content_store.cpp
 )
 
 # Include directory
