@@ -36,11 +36,12 @@ namespace {
 
 }
 
+
 int main(int argc, char* argv[]) {
 
     try {
 
-        // HASH command
+        // HASH
         if (argc == 3 && std::string(argv[1]) == "hash") {
 
             std::string hash =
@@ -51,7 +52,7 @@ int main(int argc, char* argv[]) {
             return 0;
         }
 
-        // PUT command
+        // PUT
         if (argc == 4 && std::string(argv[1]) == "put") {
 
             meshcache::ContentStore store(argv[2]);
@@ -60,23 +61,22 @@ int main(int argc, char* argv[]) {
 
             std::cout << "Object stored successfully!\n";
             std::cout << "Hash: " << hash << '\n';
-            std::cout << "Path: "
-                      << store.get(hash).string() << '\n';
 
             return 0;
         }
 
-        // GET command
+        // GET
         if (argc == 4 && std::string(argv[1]) == "get") {
 
             meshcache::ContentStore store(argv[2]);
 
-            std::cout << store.get(argv[3]).string() << '\n';
+            std::cout
+                << store.get(argv[3]).string() << '\n';
 
             return 0;
         }
 
-        // EXISTS command
+        // EXISTS
         if (argc == 4 && std::string(argv[1]) == "exists") {
 
             meshcache::ContentStore store(argv[2]);
@@ -89,38 +89,47 @@ int main(int argc, char* argv[]) {
             return 0;
         }
 
-        // SERVER command
-        if (argc == 3 && std::string(argv[1]) == "server") {
-
-            std::uint16_t port = parse_port(argv[2]);
-
-            meshcache::run_tcp_server(port);
-
-            return 0;
-        }
-
-        // CLIENT command
-        if (argc == 4 && std::string(argv[1]) == "client") {
-
-            std::string host = argv[2];
+        // SERVER
+        // mesh-cache server <cache-dir> <port>
+        if (argc == 4 && std::string(argv[1]) == "server") {
 
             std::uint16_t port = parse_port(argv[3]);
 
-            meshcache::run_tcp_client(host, port);
+            meshcache::run_tcp_server(
+                argv[2],
+                port
+            );
 
             return 0;
         }
 
-        // Help
+        // FETCH
+        // mesh-cache fetch <cache-dir> <host> <port> <hash>
+        if (argc == 6 && std::string(argv[1]) == "fetch") {
+
+            std::uint16_t port = parse_port(argv[4]);
+
+            meshcache::fetch_object(
+                argv[2],
+                argv[3],
+                port,
+                argv[5]
+            );
+
+            return 0;
+        }
+
+        // HELP
         std::cout << "Mesh Cache v1.0\n\n";
 
-        std::cout << "Available commands:\n";
+        std::cout << "Available commands:\n\n";
+
         std::cout << "  hash <file>\n";
         std::cout << "  put <cache-dir> <file>\n";
         std::cout << "  get <cache-dir> <hash>\n";
         std::cout << "  exists <cache-dir> <hash>\n";
-        std::cout << "  server <port>\n";
-        std::cout << "  client <IPv4-address> <port>\n";
+        std::cout << "  server <cache-dir> <port>\n";
+        std::cout << "  fetch <cache-dir> <host> <port> <hash>\n";
 
         return argc == 1 ? 0 : 2;
     }

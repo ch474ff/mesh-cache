@@ -1,13 +1,16 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 namespace meshcache {
 
-    void run_tcp_client(
+    void fetch_object(
+        const std::filesystem::path& cache_dir,
         const std::string& host,
-        std::uint16_t port
+        std::uint16_t port,
+        const std::string& hash
     );
 
 }

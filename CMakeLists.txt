@@ -15,6 +15,7 @@ add_executable(mesh-cache
     src/main.cpp
     src/hash.cpp
     src/content_store.cpp
+    src/protocol.cpp
     src/tcp_utils.cpp
     src/tcp_server.cpp
     src/tcp_client.cpp
