@@ -1,0 +1,14 @@
+# Build files
+build/
+cmake-build-*/
+
+# Generated cache data
+cache1/
+cache2/
+
+# Temporary files
+*.tmp
+
+# Editor files
+.vscode/
+.idea/
