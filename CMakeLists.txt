@@ -10,6 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
 
 add_executable(mesh-cache
     src/main.cpp
@@ -27,6 +28,7 @@ target_include_directories(mesh-cache PRIVATE
 
 target_link_libraries(mesh-cache PRIVATE
     OpenSSL::Crypto
+    Threads::Threads
 )
 
 target_compile_options(mesh-cache PRIVATE

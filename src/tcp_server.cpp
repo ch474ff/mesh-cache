@@ -4,15 +4,16 @@
 #include "hash.hpp"
 #include "protocol.hpp"
 #include "tcp_utils.hpp"
+#include<functional>
 #include<cerrno>
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cstdint>
-#include <fstream>
 #include <iostream>
-#include <limits>
+#include <fstream>
 #include <stdexcept>
+#include <string>
+#include <thread>
 #include <system_error>
 
 #include <netinet/in.h>
@@ -24,6 +25,7 @@ namespace meshcache {
     namespace {
 
         constexpr std::size_t BUFFER_SIZE = 64 * 1024;
+
 
         bool is_valid_request(const std::string& request) {
 
@@ -83,7 +85,8 @@ namespace meshcache {
                     static_cast<std::streamsize>(chunk_size)
                 );
 
-                const std::streamsize bytes_read = file.gcount();
+                const std::streamsize bytes_read =
+                    file.gcount();
 
                 if (bytes_read !=
                     static_cast<std::streamsize>(chunk_size)) {
@@ -104,6 +107,135 @@ namespace meshcache {
             }
         }
 
+
+        // Each worker handles exactly one connected client.
+        void handle_client(
+            int client_fd,
+            ContentStore& store
+        ) {
+
+            // The worker owns this socket.
+            UniqueSocket client_socket(client_fd);
+
+            std::cout
+                << "[Worker "
+                << std::this_thread::get_id()
+                << "] Client connected\n";
+
+            // Receive request.
+            std::string request = recv_line(
+                client_socket.get(),
+                128
+            );
+
+            std::cout
+                << "[Worker "
+                << std::this_thread::get_id()
+                << "] Request: "
+                << request << '\n';
+
+            // Validate request.
+            if (!is_valid_request(request)) {
+
+                send_line(
+                    client_socket.get(),
+                    "ERR BAD_REQUEST"
+                );
+
+                return;
+            }
+
+            // Extract requested hash.
+            std::string hash = normalize_sha256_hash(
+                request.substr(4)
+            );
+
+            // Check object existence.
+            if (!store.exists(hash)) {
+
+                send_line(
+                    client_socket.get(),
+                    "ERR NOT_FOUND"
+                );
+
+                return;
+            }
+
+            // Find object.
+            std::filesystem::path object_path =
+                store.get(hash);
+
+            // Verify object integrity.
+            if (sha256_file(object_path) != hash) {
+
+                send_line(
+                    client_socket.get(),
+                    "ERR INTERNAL"
+                );
+
+                return;
+            }
+
+            // Determine object size.
+            std::uintmax_t actual_size =
+                std::filesystem::file_size(object_path);
+
+            const std::uint64_t file_size =
+                static_cast<std::uint64_t>(actual_size);
+
+            // Send response header.
+            send_line(
+                client_socket.get(),
+                "OK " + std::to_string(file_size)
+            );
+
+            std::cout
+                << "[Worker "
+                << std::this_thread::get_id()
+                << "] Sending "
+                << file_size << " bytes\n";
+
+            // Send file.
+            send_file(
+                client_socket.get(),
+                object_path,
+                file_size
+            );
+
+            std::cout
+                << "[Worker "
+                << std::this_thread::get_id()
+                << "] Transfer completed\n";
+        }
+
+
+        // Wrapper that prevents worker exceptions from escaping.
+        void client_worker(
+            int client_fd,
+            ContentStore& store
+        ) {
+
+            try {
+
+                handle_client(
+                    client_fd,
+                    store
+                );
+
+            }
+            catch (const std::exception& e) {
+
+                std::cerr
+                    << "[Worker "
+                    << std::this_thread::get_id()
+                    << "] Error: "
+                    << e.what() << '\n';
+
+                // handle_client's UniqueSocket closes the
+                // descriptor during stack unwinding.
+            }
+        }
+
     }
 
 
@@ -112,10 +244,10 @@ namespace meshcache {
         std::uint16_t port
     ) {
 
-        // Initialize the local content store.
+        // Shared content store.
         ContentStore store(cache_dir);
 
-        // 1. Create a TCP socket.
+        // Create listening socket.
         UniqueSocket server_socket(
             ::socket(AF_INET, SOCK_STREAM, 0)
         );
@@ -128,7 +260,7 @@ namespace meshcache {
             );
         }
 
-        // 2. Configure address reuse.
+        // Allow address reuse.
         int reuse = 1;
 
         if (::setsockopt(
@@ -146,7 +278,7 @@ namespace meshcache {
             );
         }
 
-        // 3. Configure the listening address.
+        // Configure address.
         sockaddr_in server_address{};
 
         server_address.sin_family = AF_INET;
@@ -154,7 +286,7 @@ namespace meshcache {
         server_address.sin_addr.s_addr =
             htonl(INADDR_LOOPBACK);
 
-        // 4. Bind.
+        // Bind.
         if (::bind(
                 server_socket.get(),
                 reinterpret_cast<sockaddr*>(&server_address),
@@ -168,7 +300,7 @@ namespace meshcache {
             );
         }
 
-        // 5. Listen.
+        // Listen.
         if (::listen(
                 server_socket.get(),
                 SOMAXCONN
@@ -185,117 +317,63 @@ namespace meshcache {
             << "Mesh Cache server listening on 127.0.0.1:"
             << port << '\n';
 
-        // 6. Accept one client.
-        int client_fd;
-
-        do {
-            client_fd = ::accept(
-                server_socket.get(),
-                nullptr,
-                nullptr
-            );
-
-        } while (client_fd < 0 && errno == EINTR);
-
-        if (client_fd < 0) {
-            throw std::system_error(
-                errno,
-                std::generic_category(),
-                "accept failed"
-            );
-        }
-
-        UniqueSocket client_socket(client_fd);
-
-        std::cout << "Client connected!\n";
-
-        // 7. Receive the request header.
-        std::string request = recv_line(
-            client_socket.get(),
-            128
-        );
-
-        std::cout << "Request: " << request << '\n';
-
-        // 8. Validate the request.
-        if (!is_valid_request(request)) {
-
-            send_line(
-                client_socket.get(),
-                "ERR BAD_REQUEST"
-            );
-
-            return;
-        }
-
-        std::string hash = normalize_sha256_hash(
-            request.substr(4)
-        );
-
-        // 9. Check whether the requested object exists.
-        if (!store.exists(hash)) {
-
-            send_line(
-                client_socket.get(),
-                "ERR NOT_FOUND"
-            );
-
-            std::cout << "Requested object not found.\n";
-
-            return;
-        }
-
-        std::filesystem::path object_path = store.get(hash);
-
-        // Check the integrity of the stored object before serving it.
-        if (sha256_file(object_path) != hash) {
-
-            send_line(
-                client_socket.get(),
-                "ERR INTERNAL"
-            );
-
-            std::cerr << "Stored object failed integrity verification.\n";
-
-            return;
-        }
-
-        // 10. Determine the file size.
-        const std::uintmax_t actual_size =
-            std::filesystem::file_size(object_path);
-
-        if (actual_size >
-            std::numeric_limits<std::uint64_t>::max()) {
-
-            send_line(
-                client_socket.get(),
-                "ERR INTERNAL"
-            );
-
-            return;
-        }
-
-        const std::uint64_t file_size =
-            static_cast<std::uint64_t>(actual_size);
-
-        // 11. Send the successful response header.
-        send_line(
-            client_socket.get(),
-            "OK " + std::to_string(file_size)
-        );
-
         std::cout
-            << "Sending object of "
-            << file_size << " bytes...\n";
+            << "Server is ready for multiple clients.\n";
 
-        // 12. Send the actual file.
-        send_file(
-            client_socket.get(),
-            object_path,
-            file_size
-        );
+        // Accept clients continuously.
+        while (true) {
 
-        std::cout << "Transfer completed.\n";
+            int client_fd;
+
+            do {
+
+                client_fd = ::accept(
+                    server_socket.get(),
+                    nullptr,
+                    nullptr
+                );
+
+            } while (
+                client_fd < 0 &&
+                errno == EINTR
+            );
+
+            if (client_fd < 0) {
+
+                std::cerr
+                    << "accept failed: "
+                    << std::error_code(
+                        errno,
+                        std::generic_category()
+                    )
+                    << '\n';
+
+                continue;
+            }
+
+            try {
+
+                // Launch a worker thread.
+                std::thread worker(
+                    client_worker,
+                    client_fd,
+                    std::ref(store)
+                );
+
+                // Worker handles its own lifetime.
+                worker.detach();
+
+            }
+            catch (...) {
+
+                // If thread creation fails, the main
+                // thread still owns the accepted socket.
+                ::close(client_fd);
+
+                std::cerr
+                    << "Failed to create client worker\n";
+            }
+        }
     }
 
 }
