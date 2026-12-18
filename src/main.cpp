@@ -1,15 +1,46 @@
+#include <cstdint>
+#include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 #include "hash.hpp"
 #include "content_store.hpp"
+#include "tcp_server.hpp"
+#include "tcp_client.hpp"
+
+namespace {
+
+    std::uint16_t parse_port(const char* text) {
+
+        std::string value(text);
+
+        std::size_t parsed_chars = 0;
+
+        unsigned long port = std::stoul(
+            value,
+            &parsed_chars
+        );
+
+        if (parsed_chars != value.size()
+            || port == 0
+            || port > 65535) {
+
+            throw std::invalid_argument(
+                "Port must be between 1 and 65535"
+            );
+        }
+
+        return static_cast<std::uint16_t>(port);
+    }
+
+}
 
 int main(int argc, char* argv[]) {
 
     try {
 
         // HASH command
-        // mesh-cache hash <file>
         if (argc == 3 && std::string(argv[1]) == "hash") {
 
             std::string hash =
@@ -21,7 +52,6 @@ int main(int argc, char* argv[]) {
         }
 
         // PUT command
-        // mesh-cache put <cache-dir> <file>
         if (argc == 4 && std::string(argv[1]) == "put") {
 
             meshcache::ContentStore store(argv[2]);
@@ -37,46 +67,60 @@ int main(int argc, char* argv[]) {
         }
 
         // GET command
-        // mesh-cache get <cache-dir> <hash>
         if (argc == 4 && std::string(argv[1]) == "get") {
 
             meshcache::ContentStore store(argv[2]);
 
-            std::filesystem::path path = store.get(argv[3]);
-
-            std::cout << "Object found!\n";
-            std::cout << "Path: " << path.string() << '\n';
+            std::cout << store.get(argv[3]).string() << '\n';
 
             return 0;
         }
 
         // EXISTS command
-        // mesh-cache exists <cache-dir> <hash>
         if (argc == 4 && std::string(argv[1]) == "exists") {
 
             meshcache::ContentStore store(argv[2]);
 
-            bool found = store.exists(argv[3]);
-
-            if (found) {
-                std::cout << "Object exists in cache.\n";
-            }
-            else {
-                std::cout << "Object does not exist.\n";
-            }
+            std::cout
+                << (store.exists(argv[3])
+                    ? "Object exists.\n"
+                    : "Object does not exist.\n");
 
             return 0;
         }
 
-        // Help / usage
+        // SERVER command
+        if (argc == 3 && std::string(argv[1]) == "server") {
+
+            std::uint16_t port = parse_port(argv[2]);
+
+            meshcache::run_tcp_server(port);
+
+            return 0;
+        }
+
+        // CLIENT command
+        if (argc == 4 && std::string(argv[1]) == "client") {
+
+            std::string host = argv[2];
+
+            std::uint16_t port = parse_port(argv[3]);
+
+            meshcache::run_tcp_client(host, port);
+
+            return 0;
+        }
+
+        // Help
         std::cout << "Mesh Cache v1.0\n\n";
 
         std::cout << "Available commands:\n";
-
         std::cout << "  hash <file>\n";
         std::cout << "  put <cache-dir> <file>\n";
         std::cout << "  get <cache-dir> <hash>\n";
         std::cout << "  exists <cache-dir> <hash>\n";
+        std::cout << "  server <port>\n";
+        std::cout << "  client <IPv4-address> <port>\n";
 
         return argc == 1 ? 0 : 2;
     }
