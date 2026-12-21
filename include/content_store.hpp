@@ -1,8 +1,9 @@
 #pragma once
-
+#include <memory>
+#include <unordered_map>
 #include <filesystem>
 #include <string>
-
+#include <mutex>
 namespace meshcache {
 
     class ContentStore {
@@ -25,7 +26,10 @@ namespace meshcache {
 
         std::filesystem::path root_;
         std::filesystem::path objects_dir_;
+	std::mutex mutex_registry_mutex_;
 
+	std::unordered_map<std::string,std::shared_ptr<std::mutex>>
+		object_mutexes_;
         // Validate and normalize a SHA-256 hash.
         static std::string normalize_hash(const std::string& hash);
 
@@ -33,6 +37,10 @@ namespace meshcache {
         std::filesystem::path object_path_for(
             const std::string& hash
         ) const;
+	// Get the mutex associated with a content hash.
+std::shared_ptr<std::mutex> mutex_for_hash(
+    const std::string& hash
+);
 
     };
 

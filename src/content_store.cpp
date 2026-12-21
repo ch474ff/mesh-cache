@@ -1,17 +1,36 @@
+
 #include "content_store.hpp"
 #include "hash.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <stdexcept>
 #include <utility>
+#include <string>
 
 namespace meshcache {
+
+// Generate unique temporary filenames within this process.
+namespace {
+    std::atomic<unsigned long long> temp_counter{0};
+
+    std::filesystem::path make_temp_path(
+        const std::filesystem::path& destination
+    ) {
+        auto id = temp_counter.fetch_add(1);
+
+        std::filesystem::path temporary = destination;
+        temporary += ".tmp." + std::to_string(id);
+
+        return temporary;
+    }
+}
+
+// Validate and normalize a SHA-256 hash.
 std::string ContentStore::normalize_hash(
     const std::string& hash
 ) {
-
-    // SHA-256 must contain exactly 64 hexadecimal characters.
     if (hash.size() != 64) {
         throw std::invalid_argument(
             "Invalid SHA-256 hash length"
@@ -21,7 +40,6 @@ std::string ContentStore::normalize_hash(
     std::string normalized = hash;
 
     for (char& ch : normalized) {
-
         unsigned char c = static_cast<unsigned char>(ch);
 
         if (!std::isxdigit(c)) {
@@ -30,49 +48,72 @@ std::string ContentStore::normalize_hash(
             );
         }
 
-        // Convert uppercase hexadecimal characters to lowercase.
         ch = static_cast<char>(std::tolower(c));
     }
 
     return normalized;
 }
-    ContentStore::ContentStore(
-        const std::filesystem::path& root
-    )
-        : root_(root),
-          objects_dir_(root_ / "objects")
-    {
-        if (root_.empty()) {
-            throw std::invalid_argument(
-                "Cache directory cannot be empty"
-            );
-        }
 
-        // Create the objects directory if it doesn't exist.
-        std::filesystem::create_directories(objects_dir_);
+// Initialize the content store.
+ContentStore::ContentStore(
+    const std::filesystem::path& root
+)
+    : root_(root),
+      objects_dir_(root_ / "objects")
+{
+    if (root_.empty()) {
+        throw std::invalid_argument(
+            "Cache directory cannot be empty"
+        );
     }
+
+    std::filesystem::create_directories(objects_dir_);
+}
+
+// Generate the storage path corresponding to a hash.
 std::filesystem::path ContentStore::object_path_for(
     const std::string& hash
 ) const {
-
     std::string normalized = normalize_hash(hash);
 
     return objects_dir_ / normalized;
 }
-bool ContentStore::exists(const std::string& hash) const {
 
+// Get or create the mutex associated with a content hash.
+std::shared_ptr<std::mutex> ContentStore::mutex_for_hash(
+    const std::string& hash
+) {
+    std::lock_guard<std::mutex> lock(mutex_registry_mutex_);
+
+    auto it = object_mutexes_.find(hash);
+
+    if (it != object_mutexes_.end()) {
+        return it->second;
+    }
+
+    auto new_mutex = std::make_shared<std::mutex>();
+
+    object_mutexes_[hash] = new_mutex;
+
+    return new_mutex;
+}
+
+// Check whether an object exists.
+bool ContentStore::exists(
+    const std::string& hash
+) const {
     std::filesystem::path object_path = object_path_for(hash);
 
     return std::filesystem::is_regular_file(object_path);
 }
+
+// Retrieve the storage path of an object.
 std::filesystem::path ContentStore::get(
     const std::string& hash
 ) const {
-
     std::filesystem::path object_path = object_path_for(hash);
 
     if (!std::filesystem::is_regular_file(object_path)) {
-
         throw std::runtime_error(
             "Object not found: " + hash
         );
@@ -80,38 +121,40 @@ std::filesystem::path ContentStore::get(
 
     return object_path;
 }
+
+// Store a file and return its SHA-256 hash.
 std::string ContentStore::put(
     const std::filesystem::path& source_file
 ) {
-
     // 1. Validate the source file.
     if (!std::filesystem::is_regular_file(source_file)) {
-
         throw std::runtime_error(
             "Source file does not exist or is not a regular file: "
             + source_file.string()
         );
     }
 
-    // 2. Calculate the SHA-256 hash.
+    // 2. Calculate the content hash.
     std::string hash = sha256_file(source_file);
 
-    // 3. Determine the destination path.
+    // 3. Acquire the mutex dedicated to this hash.
+    auto object_mutex = mutex_for_hash(hash);
+
+    std::lock_guard<std::mutex> lock(*object_mutex);
+
+    // 4. Determine the destination path.
     std::filesystem::path destination = object_path_for(hash);
 
-    // 4. Check whether the object already exists.
+    // 5. Check whether the object already exists.
     if (std::filesystem::exists(destination)) {
-
         if (!std::filesystem::is_regular_file(destination)) {
             throw std::runtime_error(
                 "Object path exists but is not a regular file"
             );
         }
 
-        // Verify that the existing object is correct.
+        // Verify the existing object.
         if (sha256_file(destination) == hash) {
-
-            // Already stored. No need to create another copy.
             return hash;
         }
 
@@ -119,42 +162,32 @@ std::string ContentStore::put(
         std::filesystem::remove(destination);
     }
 
-    // 5. Create a temporary filename.
-    std::filesystem::path temporary = destination;
-    temporary += ".tmp";
-
-    // Remove any stale temporary file from an earlier failed attempt.
-    if (std::filesystem::exists(temporary)) {
-        std::filesystem::remove(temporary);
-    }
+    // 6. Generate a unique temporary filename.
+    std::filesystem::path temporary = make_temp_path(destination);
 
     try {
-
-        // 6. Copy the source into the temporary file.
+        // 7. Copy source into the temporary file.
         std::filesystem::copy_file(
             source_file,
             temporary
         );
 
-        // 7. Verify the copied contents.
+        // 8. Verify copied contents.
         std::string copied_hash = sha256_file(temporary);
 
         if (copied_hash != hash) {
-
             throw std::runtime_error(
                 "File integrity check failed during storage"
             );
         }
 
-        // 8. Move the temporary file into its final location.
+        // 9. Publish the verified object.
         std::filesystem::rename(
             temporary,
             destination
         );
-
     }
     catch (...) {
-
         // Clean up temporary file if anything fails.
         std::error_code ignored;
 
@@ -168,4 +201,5 @@ std::string ContentStore::put(
 
     return hash;
 }
-}
+
+} // namespace meshcache

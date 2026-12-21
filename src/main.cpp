@@ -3,7 +3,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
-
+#include <vector>
 #include "hash.hpp"
 #include "content_store.hpp"
 #include "tcp_server.hpp"
@@ -118,7 +118,41 @@ int main(int argc, char* argv[]) {
 
             return 0;
         }
+	// FETCH FROM MULTIPLE PEERS
+// mesh-cache fetch-many <cache-dir> <hash>
+//     <host1> <port1> [<host2> <port2> ...]
 
+if (argc >= 2 && std::string(argv[1]) == "fetch-many") {
+
+    if (argc < 6 || (argc - 4) % 2 != 0) {
+        throw std::invalid_argument(
+            "Usage: fetch-many <cache-dir> <hash> "
+            "<host1> <port1> [<host2> <port2> ...]"
+        );
+    }
+
+    std::vector<meshcache::PeerEndpoint> peers;
+
+    // Read peer addresses and ports.
+    for (int i = 4; i < argc; i += 2) {
+
+        meshcache::PeerEndpoint peer {
+            argv[i],
+            parse_port(argv[i + 1])
+        };
+
+        peers.push_back(peer);
+    }
+
+    // Try peers until the object is retrieved.
+    meshcache::fetch_from_peers(
+        argv[2],
+        peers,
+        argv[3]
+    );
+
+    return 0;
+}
         // HELP
         std::cout << "Mesh Cache v1.0\n\n";
 
@@ -130,7 +164,7 @@ int main(int argc, char* argv[]) {
         std::cout << "  exists <cache-dir> <hash>\n";
         std::cout << "  server <cache-dir> <port>\n";
         std::cout << "  fetch <cache-dir> <host> <port> <hash>\n";
-
+	std::cout << "  fetch-many <cache-dir> <hash> <host1> <port1> [<host2> <port2> ...]\n";
         return argc == 1 ? 0 : 2;
     }
     catch (const std::exception& e) {

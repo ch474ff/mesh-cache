@@ -12,3 +12,14 @@ cache2/
 # Editor files
 .vscode/
 .idea/
+
+# Local test data
+local-cache/
+cache3/
+peer-test.txt
+source_*.txt
+test_cache/
+
+# Generated binaries
+test_race
+thread_demo

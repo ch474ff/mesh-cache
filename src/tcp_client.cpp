@@ -351,5 +351,56 @@ namespace meshcache {
         std::cout
             << "Path: " << store.get(stored_hash).string() << '\n';
     }
+	void fetch_from_peers(
+    const std::filesystem::path& cache_dir,
+    const std::vector<PeerEndpoint>& peers,
+    const std::string& hash
+) {
+    if (peers.empty()) {
+        throw std::invalid_argument(
+            "No peers available for lookup"
+        );
+    }
+
+    std::string failures;
+
+    // Try each peer in the order provided.
+    for (const auto& peer : peers) {
+
+        std::cout << "\nTrying peer "
+                  << peer.host << ":" << peer.port
+                  << "...\n";
+
+        try {
+            // Reuse our existing single-peer fetch function.
+            fetch_object(
+                cache_dir,
+                peer.host,
+                peer.port,
+                hash
+            );
+
+            // Fetch succeeded. No need to contact other peers.
+            std::cout << "\nObject successfully retrieved!\n";
+            return;
+        }
+        catch (const std::exception& e) {
+
+            std::cerr << "Peer "
+                      << peer.host << ":" << peer.port
+                      << " failed: " << e.what() << '\n';
+
+            failures += peer.host + ":" +
+                        std::to_string(peer.port) +
+                        " -> " + e.what() + "\n";
+        }
+    }
+
+    // Every peer failed.
+    throw std::runtime_error(
+        "Object could not be retrieved from any peer.\n"
+        + failures
+    );
+}
 
 }

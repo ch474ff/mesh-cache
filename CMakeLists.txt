@@ -1,3 +1,4 @@
+
 cmake_minimum_required(VERSION 3.16)
 
 project(MeshCache
@@ -12,8 +13,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
 
-add_executable(mesh-cache
-    src/main.cpp
+# Reusable project code
+add_library(mesh_cache_lib
     src/hash.cpp
     src/content_store.cpp
     src/protocol.cpp
@@ -22,17 +23,39 @@ add_executable(mesh-cache
     src/tcp_client.cpp
 )
 
-target_include_directories(mesh-cache PRIVATE
+target_include_directories(mesh_cache_lib PUBLIC
     ${PROJECT_SOURCE_DIR}/include
 )
 
-target_link_libraries(mesh-cache PRIVATE
+target_link_libraries(mesh_cache_lib PUBLIC
     OpenSSL::Crypto
     Threads::Threads
 )
 
-target_compile_options(mesh-cache PRIVATE
+target_compile_options(mesh_cache_lib PRIVATE
     -Wall
     -Wextra
     -Wpedantic
 )
+
+# Main executable
+add_executable(mesh-cache
+    src/main.cpp
+)
+
+target_link_libraries(mesh-cache PRIVATE
+    mesh_cache_lib
+)
+
+# Testing
+enable_testing()
+
+add_executable(test_race
+    tests/test_race.cpp
+)
+
+target_link_libraries(test_race PRIVATE
+    mesh_cache_lib
+)
+
+add_test(NAME RaceConditionTest COMMAND test_race)
